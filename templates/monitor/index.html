@@ -1,0 +1,262 @@
+{% load static %}
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=1280">
+    <title>پایش میرورهای داخلی</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Estedad:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{% static 'monitor/css/app.css' %}">
+</head>
+<body data-refresh-interval="{{ refresh_interval }}" data-service="{{ service_filter }}" data-has-results="{{ has_results|yesno:'true,false' }}">
+<div class="app-shell">
+    <aside class="sidebar">
+        <div class="brand">
+            <div class="brand-mark">م</div>
+            <div>
+                <strong>پایش میرورها</strong>
+                <span>ساخته مینو قندریز</span>
+            </div>
+        </div>
+        <nav class="side-tabs" aria-label="ناوبری">
+            <button class="side-tab active" data-panel="dashboard">داشبورد</button>
+            <button class="side-tab" data-panel="mirrors">میرورها</button>
+            <button class="side-tab" data-panel="reports">گزارش‌ها</button>
+            <button class="side-tab" data-panel="settings">تنظیمات</button>
+            <button class="side-tab" data-panel="logs">لاگ‌ها</button>
+        </nav>
+        <div class="side-note">
+            <span class="pulse"></span>
+            آخرین داده‌ها از اسکن‌های ذخیره‌شده خوانده می‌شوند و خطاهای شبکه پنهان نمی‌شوند.
+        </div>
+    </aside>
+
+    <main class="workspace">
+        <header class="topbar">
+            <div>
+                <h1>پایش میرورهای داخلی</h1>
+                <p>رتبه‌بندی میرورها بر اساس دسترس‌پذیری، تاخیر، سرعت دانلود و تازگی مخزن</p>
+            </div>
+            <div class="toolbar">
+                <label>بازه تازه‌سازی
+                    <input id="refreshInterval" type="number" min="30" value="{{ refresh_interval }}">
+                </label>
+                <button id="saveSettings" class="ghost-button">ذخیره</button>
+                <button id="rankAll" class="primary-button">رتبه‌بندی همه</button>
+            </div>
+        </header>
+
+        <section id="dashboard" class="panel active">
+            <div class="kpi-grid">
+                <article class="kpi">
+                    <span>سریع‌ترین میرور</span>
+                    <strong>{% if fastest %}{{ fastest.endpoint.provider }}{% else %}هنوز اسکن نشده{% endif %}</strong>
+                    <small>{% if fastest %}{{ fastest.latency_ms|floatformat:0 }} ms{% else %}برای شروع «رتبه‌بندی همه» را بزنید{% endif %}</small>
+                </article>
+                <article class="kpi">
+                    <span>دسترس‌پذیری</span>
+                    <strong>{{ online_ratio }}٪</strong>
+                    <small>آنلاین در آخرین نتایج</small>
+                </article>
+                <article class="kpi">
+                    <span>میانگین تاخیر</span>
+                    <strong>{% if avg_latency %}{{ avg_latency }} ms{% else %}N/A{% endif %}</strong>
+                    <small>فقط میرورهای آنلاین</small>
+                </article>
+                <article class="kpi">
+                    <span>آخرین اسکن</span>
+                    <strong>{% if last_scan %}{{ last_scan|date:"H:i" }}{% else %}ندارد{% endif %}</strong>
+                    <small>{% if last_scan %}{{ last_scan|date:"Y/m/d" }}{% else %}داده‌ای ثبت نشده{% endif %}</small>
+                </article>
+            </div>
+
+            <div class="service-tabs" role="tablist">
+                <a class="{% if service_filter == 'all' %}selected{% endif %}" href="?service=all">همه</a>
+                {% for service in services %}
+                <a class="{% if service_filter == service.slug %}selected{% endif %}" href="?service={{ service.slug }}">
+                    <img src="{% static 'monitor/icons/' %}{{ service.icon }}" alt="">
+                    {{ service.name }}
+                </a>
+                {% endfor %}
+            </div>
+
+            <div class="content-grid">
+                <section class="ranking-card">
+                    <div class="section-heading">
+                        <h2>رتبه‌بندی میرورها</h2>
+                        <span id="scanStatus">آماده</span>
+                    </div>
+                    <div class="scan-progress" id="scanProgress" aria-hidden="true">
+                        <div class="scan-progress-meta">
+                            <span id="scanProgressLabel">آماده برای اسکن</span>
+                            <strong id="scanProgressPercent">0٪</strong>
+                        </div>
+                        <div class="scan-progress-track">
+                            <i id="scanProgressBar"></i>
+                        </div>
+                    </div>
+                    <div class="table-wrap">
+                        <table class="ranking-table">
+                            <thead>
+                            <tr>
+                                <th>رتبه</th>
+                                <th>ارائه‌دهنده</th>
+                                <th>سرویس</th>
+                                <th>وضعیت</th>
+                                <th>تاخیر</th>
+                                <th>دانلود</th>
+                                <th>آپلود</th>
+                                <th>تازگی</th>
+                                <th>امتیاز</th>
+                            </tr>
+                            </thead>
+                            <tbody id="rankingBody">
+                            {% for result in results %}
+                            <tr>
+                                <td>{{ forloop.counter }}</td>
+                                <td>
+                                    <strong>{{ result.endpoint.provider }}</strong>
+                                    <small>{{ result.endpoint.base_url }}</small>
+                                </td>
+                                <td><span class="service-chip"><img src="{% static 'monitor/icons/' %}{{ result.endpoint.service.icon }}" alt=""> {{ result.endpoint.service.name }}</span></td>
+                                <td><span class="status {{ result.status }}"></span>{% if result.status == 'online' %}آنلاین{% else %}آفلاین{% endif %}</td>
+                                <td>{% if result.latency_ms %}{{ result.latency_ms|floatformat:0 }} ms{% else %}-{% endif %}</td>
+                                <td>{% if result.download_kbps %}{{ result.download_kbps|floatformat:0 }} KB/s{% else %}-{% endif %}</td>
+                                <td>{{ result.upload_label }}</td>
+                                <td>{% if result.freshness_seconds %}{{ result.freshness_seconds }}s{% else %}N/A{% endif %}</td>
+                                <td><strong>{{ result.score|floatformat:1 }}</strong></td>
+                            </tr>
+                            {% empty %}
+                            <tr><td colspan="9" class="empty">هنوز نتیجه‌ای ثبت نشده است. برای شروع «رتبه‌بندی همه» را بزنید.</td></tr>
+                            {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <aside class="insight-card">
+                    <div class="section-heading">
+                        <h2>روند تاخیر</h2>
+                        <span>نمودار زنده میانگین تاخیر</span>
+                    </div>
+                    <div class="latency-live">
+                        <div class="latency-controls">
+                            <button id="liveLatencyToggle" class="ghost-button" type="button">تاخیر زنده</button>
+                            <label>بازه
+                                <input id="liveLatencyInterval" type="number" min="2" value="5">
+                            </label>
+                        </div>
+                        <div class="latency-chart disabled" id="latencyChartBox">
+                            <canvas id="latencyChart" width="330" height="250"></canvas>
+                            <p id="latencyChartEmpty">برای شروع نمودار، «تاخیر زنده» را بزنید.</p>
+                        </div>
+                        <div id="latencyLegend" class="latency-legend"></div>
+                    </div>
+                </aside>
+            </div>
+        </section>
+
+        <section id="mirrors" class="panel">
+            <div class="section-heading wide">
+                <h2>میرور سایت‌ها</h2>
+                <span>وضعیت آنلاین/آفلاین و منبع تایید هر endpoint</span>
+            </div>
+            <div id="mirrorList" class="mirror-list"></div>
+        </section>
+
+        <section id="reports" class="panel">
+            <div class="section-heading wide">
+                <h2>گزارش‌ها</h2>
+                <span>خروجی آماده ارائه، تحلیل سرویس‌ها و فایل‌های قابل دانلود</span>
+            </div>
+            <div class="report-actions">
+                <button id="exportCsv" class="primary-button" type="button">خروجی CSV</button>
+                <button id="exportJson" class="ghost-button" type="button">خروجی JSON</button>
+                <button id="exportMarkdown" class="ghost-button" type="button">گزارش Markdown</button>
+                <button id="printReport" class="ghost-button" type="button">چاپ گزارش</button>
+            </div>
+            <div class="report-grid">
+                <article class="report-card hero-report">
+                    <span>خلاصه مدیریتی</span>
+                    <h3 id="reportHeadline">برای ساخت گزارش، یک اسکن اجرا کنید.</h3>
+                    <p id="reportNarrative">این بخش بعد از دریافت نتایج، بهترین میرور، درصد آنلاین، میانگین تاخیر و وضعیت سرویس‌ها را به زبان قابل ارائه خلاصه می‌کند.</p>
+                </article>
+                <article class="report-card">
+                    <span>بهترین امتیاز</span>
+                    <strong id="reportBestScore">N/A</strong>
+                    <small id="reportBestMirror">هنوز داده‌ای ثبت نشده است</small>
+                </article>
+                <article class="report-card">
+                    <span>میرورهای آنلاین</span>
+                    <strong id="reportOnlineRatio">0٪</strong>
+                    <small id="reportOnlineCount">0 از 0 endpoint</small>
+                </article>
+                <article class="report-card">
+                    <span>میانگین تاخیر</span>
+                    <strong id="reportAvgLatency">N/A</strong>
+                    <small>فقط endpointهای آنلاین</small>
+                </article>
+            </div>
+            <div class="report-split">
+                <section class="report-card">
+                    <div class="section-heading">
+                        <h2>وضعیت سرویس‌ها</h2>
+                        <span>تفکیک آنلاین/آفلاین و میانگین امتیاز</span>
+                    </div>
+                    <div id="serviceReport" class="service-report"></div>
+                </section>
+                <section class="report-card">
+                    <div class="section-heading">
+                        <h2>نکات قابل ارائه</h2>
+                        <span>برای گزارش دانشگاهی</span>
+                    </div>
+                    <ul id="reportHighlights" class="report-highlights">
+                        <li>بعد از اولین اسکن، نکات تحلیلی اینجا نمایش داده می‌شود.</li>
+                    </ul>
+                </section>
+            </div>
+            <div class="report-card report-explain">
+                <h2>منطق تصمیم‌گیری</h2>
+                <p>امتیاز نهایی از دسترس‌پذیری، تاخیر، سرعت دانلود و تازگی مخزن ساخته می‌شود. آپلود برای میرورهای بسته‌های نرم‌افزاری به صورت پیش‌فرض N/A است، چون کلاینت‌ها نباید چیزی در مخزن عمومی بارگذاری کنند. داده‌های این گزارش از همان موتور scan و ranking استفاده‌شده در CLI ساخته می‌شود.</p>
+            </div>
+        </section>
+
+        <section id="settings" class="panel">
+            <div class="settings-box">
+                <h2>تنظیمات پایش</h2>
+                <p>بازه تازه‌سازی بر حسب ثانیه ذخیره می‌شود و برای بروزرسانی خودکار UI و اجرای دوره‌ای CLI قابل استفاده است.</p>
+                <label>بازه تازه‌سازی
+                    <input id="settingsInterval" type="number" min="30" value="{{ refresh_interval }}">
+                </label>
+            </div>
+        </section>
+
+        <section id="logs" class="panel">
+            <div class="section-heading wide">
+                <h2>لاگ‌های ساختاریافته</h2>
+                <span>رنگ‌بندی سطح خطا برای خوانایی سریع</span>
+            </div>
+            <table class="log-table">
+                <thead><tr><th>زمان</th><th>سطح</th><th>میرور</th><th>پیام</th></tr></thead>
+                <tbody id="logBody">
+                {% for log in logs %}
+                <tr>
+                    <td>{{ log.created_at|date:"H:i:s" }}</td>
+                    <td><span class="level {{ log.level }}">{{ log.level }}</span></td>
+                    <td>{{ log.mirror_name|default:"-" }}</td>
+                    <td>{{ log.message }}</td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="4" class="empty">هنوز لاگی ثبت نشده است.</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </section>
+    </main>
+</div>
+<div id="toastStack" class="toast-stack" aria-live="polite"></div>
+<script src="{% static 'monitor/js/app.js' %}"></script>
+</body>
+</html>
